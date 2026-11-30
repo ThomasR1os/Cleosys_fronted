@@ -84,9 +84,12 @@ interface OfferLineDraft {
   /** Precio de venta copiado del producto. Vacío si el usuario lo cambió o no hay precio. */
   catalogSalePrice: string;
   includes_tax: boolean;
+  /** Plazo del proveedor. Se guarda en el historial producto–proveedor. */
   estimated_lead_time_days: number | null;
   /** Plazo copiado de producto–proveedor. */
   catalogLead: number | null;
+  /** Días que verá el cliente en la cotización. */
+  quotation_delivery_days: number | null;
   warranty: string;
   available_locally: boolean;
   selected: boolean;
@@ -368,10 +371,12 @@ export class ProformaRequestDetailComponent {
     if (!line.included || line.productId <= 0 || this.offerForm.controls.supplier.value <= 0) return '';
     if (!this.supplierPricesReady()) return '';
     if (line.catalogLead != null && line.estimated_lead_time_days === line.catalogLead) {
-      return `Plazo de este proveedor: ${line.catalogLead} días`;
+      return `Historial de este proveedor: ${line.catalogLead} días. No es el plazo de la cotización.`;
     }
-    if (line.catalogLead != null) return `En catálogo de este proveedor: ${line.catalogLead} días`;
-    return 'Este proveedor no tiene plazo estimado para este producto.';
+    if (line.catalogLead != null) {
+      return `En el historial de este proveedor: ${line.catalogLead} días. Lo que escriba aquí lo actualiza.`;
+    }
+    return 'Este proveedor no tiene plazo en su historial para este producto. Lo que escriba aquí se guarda ahí.';
   }
 
   quotesForItem(itemId: number): ItemSupplierQuote[] {
@@ -635,6 +640,7 @@ export class ProformaRequestDetailComponent {
           sale_unit_price: saved.sale_unit_price ?? '',
           includes_tax: saved.includes_tax === true,
           estimated_lead_time_days: saved.estimated_lead_time_days ?? null,
+          quotation_delivery_days: saved.quotation_delivery_days ?? null,
           warranty: saved.warranty ?? '',
           available_locally: saved.available_locally === true,
           selected: saved.selected === true,
@@ -728,6 +734,7 @@ export class ProformaRequestDetailComponent {
       includes_tax: false,
       estimated_lead_time_days: null,
       catalogLead: null,
+      quotation_delivery_days: null,
       warranty: '',
       available_locally: false,
       selected: false,
@@ -760,6 +767,7 @@ export class ProformaRequestDetailComponent {
       sale_unit_price: line.sale_unit_price.trim(),
       includes_tax: line.includes_tax,
       estimated_lead_time_days: line.estimated_lead_time_days,
+      quotation_delivery_days: line.quotation_delivery_days,
       warranty: line.warranty.trim(),
       available_locally: line.available_locally,
       selected: this.shouldSelectOfferLine(line),
@@ -803,9 +811,17 @@ export class ProformaRequestDetailComponent {
       return;
     }
     const included = this.offerLines().filter((line) => line.included);
-    if (included.some((line) => line.productId <= 0 || !line.sale_unit_price.trim())) {
+    if (
+      included.some(
+        (line) =>
+          line.productId <= 0 ||
+          !line.sale_unit_price.trim() ||
+          line.estimated_lead_time_days == null ||
+          line.quotation_delivery_days == null,
+      )
+    ) {
       this.errorMessage.set(
-        'Cada ítem marcado tiene que tener producto y precio de venta. Si este proveedor no lo cotiza, desmárquelo.',
+        'Cada ítem marcado tiene que tener producto, precio de venta, días de espera del proveedor y tiempo de entrega al cliente. Si este proveedor no lo cotiza, desmárquelo.',
       );
       return;
     }
@@ -1157,8 +1173,16 @@ export class ProformaRequestDetailComponent {
   }
 
   private knownDelivery(items: ProformaRequestItem[], productId: number, offer: SupplierOfferItem | null): string {
+    if (offer?.quotation_delivery_days != null && offer.quotation_delivery_days >= 0) {
+      return String(Math.trunc(offer.quotation_delivery_days));
+    }
     if (offer?.available_locally) return '0';
-    if (offer?.estimated_lead_time_days != null && offer.estimated_lead_time_days >= 0) {
+    // Ofertas guardadas antes de separar los plazos: el único dato era el del proveedor.
+    if (
+      offer?.quotation_delivery_days == null &&
+      offer?.estimated_lead_time_days != null &&
+      offer.estimated_lead_time_days >= 0
+    ) {
       return String(Math.trunc(offer.estimated_lead_time_days));
     }
     const item = items.find((row) => row.product === productId);

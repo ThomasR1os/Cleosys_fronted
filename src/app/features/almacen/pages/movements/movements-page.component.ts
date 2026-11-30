@@ -65,6 +65,10 @@ export class MovementsPageComponent implements OnInit {
   readonly productMenuOpen = signal(false);
   readonly searchQuery = signal('');
   readonly typeFilter = signal<'ALL' | MovementType>('ALL');
+  /** `ALL` o el id de `owner_company` como texto (el `<select>` nativo entrega string). */
+  readonly companyFilter = signal('ALL');
+  /** `ALL` o el id de almacén como texto. */
+  readonly warehouseFilter = signal('ALL');
   readonly pageIndex = signal(0);
   readonly pageSize = signal(10);
   readonly pageSizeOptions = [10, 25, 50] as const;
@@ -105,14 +109,24 @@ export class MovementsPageComponent implements OnInit {
     { value: 'SALIDA', label: 'Salida' },
   ];
 
+  readonly companyOptions = computed(() => {
+    const rows = [...this.companyLabel().entries()].map(([id, name]) => ({ id, name }));
+    rows.sort((a, b) => a.name.localeCompare(b.name, 'es') || a.id - b.id);
+    return rows;
+  });
+
   readonly filteredMovements = computed(() => {
     const q = this.searchQuery().trim().toLowerCase();
     const type = this.typeFilter();
+    const companyId = positiveFilterId(this.companyFilter());
+    const warehouseId = positiveFilterId(this.warehouseFilter());
     const warehouses = this.warehouseLabel();
     const products = this.productLabel();
     const companies = this.companyLabel();
     return this.movements().filter((row) => {
       if (type !== 'ALL' && row.movement_type !== type) return false;
+      if (companyId != null && row.owner_company !== companyId) return false;
+      if (warehouseId != null && row.warehouse !== warehouseId) return false;
       if (!q) return true;
       const blob = [
         String(row.id),
@@ -148,7 +162,11 @@ export class MovementsPageComponent implements OnInit {
     Math.min((this.pageIndex() + 1) * this.pageSize(), this.totalCount()),
   );
   readonly hasActiveFilters = computed(
-    () => this.searchQuery().trim().length > 0 || this.typeFilter() !== 'ALL',
+    () =>
+      this.searchQuery().trim().length > 0 ||
+      this.typeFilter() !== 'ALL' ||
+      this.companyFilter() !== 'ALL' ||
+      this.warehouseFilter() !== 'ALL',
   );
   readonly selectedCount = computed(() => this.selectedIds().size);
   readonly allPageSelected = computed(() => {
@@ -236,9 +254,21 @@ export class MovementsPageComponent implements OnInit {
     }
   }
 
+  setCompanyFilter(value: string): void {
+    this.companyFilter.set(value || 'ALL');
+    this.pageIndex.set(0);
+  }
+
+  setWarehouseFilter(value: string): void {
+    this.warehouseFilter.set(value || 'ALL');
+    this.pageIndex.set(0);
+  }
+
   clearFilters(): void {
     this.searchQuery.set('');
     this.typeFilter.set('ALL');
+    this.companyFilter.set('ALL');
+    this.warehouseFilter.set('ALL');
     this.pageIndex.set(0);
   }
 
@@ -377,9 +407,9 @@ export class MovementsPageComponent implements OnInit {
     this.modalError.set(null);
     const note = v.observation.trim();
     const body: WarehouseMovementWrite = {
-      warehouse: v.warehouse,
-      product: v.product,
-      owner_company: v.owner_company,
+      warehouse: Number(v.warehouse),
+      product: Number(v.product),
+      owner_company: Number(v.owner_company),
       cant: formatCant(v.cant),
       movement_type: v.movement_type,
     };
@@ -644,6 +674,12 @@ export class MovementsPageComponent implements OnInit {
     }
     return 'Error desconocido';
   }
+}
+
+function positiveFilterId(value: string): number | null {
+  if (!value || value === 'ALL') return null;
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 ? id : null;
 }
 
 function formatCant(value: number): string {

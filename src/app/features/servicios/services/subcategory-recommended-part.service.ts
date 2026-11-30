@@ -2,11 +2,13 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, map } from 'rxjs';
 import { environment } from '../../../../environments/environment';
+import { fetchDrfList } from '../../logistica/services/drf-list';
 import type {
   RecommendedPartsImportResult,
   SubcategoryRecommendedPart,
   SubcategoryRecommendedPartWritePayload,
 } from '../models/servicios.models';
+import { upperPartName } from '../utils/recommended-parts.util';
 
 function fkId(v: unknown): number | null {
   if (v == null || v === '') return null;
@@ -58,20 +60,11 @@ function normalizePart(row: Record<string, unknown>): SubcategoryRecommendedPart
     id: Number(row['id']),
     subcategory: fkId(subRaw) ?? 0,
     subcategory_name: optStr(row['subcategory_name']) ?? nestedName(subRaw),
-    name: String(row['name'] ?? ''),
+    name: String(row['name'] ?? '').trim(),
     description: optStr(row['description']),
     sort_order: optNum(row['sort_order']) ?? 0,
     is_active: parseBool(row['is_active'], true),
   };
-}
-
-function unwrapList(raw: unknown): Record<string, unknown>[] {
-  if (Array.isArray(raw)) return raw as Record<string, unknown>[];
-  if (raw && typeof raw === 'object' && 'results' in raw) {
-    const results = (raw as { results: unknown }).results;
-    if (Array.isArray(results)) return results as Record<string, unknown>[];
-  }
-  return [];
 }
 
 @Injectable({ providedIn: 'root' })
@@ -83,25 +76,30 @@ export class SubcategoryRecommendedPartService {
     subcategory_id?: number;
     is_active?: boolean;
   }): Observable<SubcategoryRecommendedPart[]> {
-    let params = new HttpParams();
+    let params = new HttpParams().set('page_size', '200');
     if (opts?.subcategory_id != null) {
       params = params.set('subcategory_id', String(opts.subcategory_id));
     }
     if (opts?.is_active != null) {
       params = params.set('is_active', String(opts.is_active));
     }
-    return this.http.get<unknown>(`${this.base}/`, { params }).pipe(
-      map((raw) =>
-        unwrapList(raw)
-          .map((r) => normalizePart(r))
-          .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name)),
-      ),
+    return fetchDrfList(this.http, `${this.base}/`, params).pipe(
+      map((rows) => {
+        const byId = new Map<number, SubcategoryRecommendedPart>();
+        for (const row of rows) {
+          const part = normalizePart(row);
+          if (Number.isFinite(part.id)) byId.set(part.id, part);
+        }
+        return [...byId.values()].sort(
+          (a, b) => a.subcategory - b.subcategory || a.sort_order - b.sort_order || a.id - b.id,
+        );
+      }),
     );
   }
 
   create(body: SubcategoryRecommendedPartWritePayload): Observable<SubcategoryRecommendedPart> {
     return this.http
-      .post<Record<string, unknown>>(`${this.base}/`, body)
+      .post<Record<string, unknown>>(`${this.base}/`, { ...body, name: upperPartName(body.name) })
       .pipe(map((r) => normalizePart(r)));
   }
 
@@ -109,8 +107,10 @@ export class SubcategoryRecommendedPartService {
     id: number,
     body: Partial<SubcategoryRecommendedPartWritePayload>,
   ): Observable<SubcategoryRecommendedPart> {
+    const next =
+      body.name != null ? { ...body, name: upperPartName(body.name) } : body;
     return this.http
-      .patch<Record<string, unknown>>(`${this.base}/${id}/`, body)
+      .patch<Record<string, unknown>>(`${this.base}/${id}/`, next)
       .pipe(map((r) => normalizePart(r)));
   }
 

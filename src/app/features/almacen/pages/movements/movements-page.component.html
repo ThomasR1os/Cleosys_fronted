@@ -61,7 +61,8 @@
 
   @if (auth.canWriteAlmacen()) {
     <p class="text-base-content/60 text-xs">
-      Excel (.xlsx), hoja activa, máximo {{ movementImportMaxRows }} filas. Se registran una a una en
+      Excel (.xlsx), máximo {{ movementImportMaxRows }} filas. Si el libro tiene varias hojas, se importa la
+      última que traiga las columnas. Se registran una a una en
       orden (como el alta manual). Orden recomendado: de la fecha más antigua a la más reciente. Columnas:
       <code>sku</code>, <code>warehouse_id</code>, <code>owner_company_id</code> (empresa dueña del saldo),
       <code>movement_type</code> (ENTRADA o SALIDA), <code>cant</code>,
@@ -131,6 +132,34 @@
           <option value="ALL">Todos</option>
           @for (opt of typeOptions; track opt.value) {
             <option [value]="opt.value">{{ opt.label }}</option>
+          }
+        </select>
+      </label>
+      <label class="form-control w-full sm:w-60">
+        <span class="label-text text-xs font-medium">Empresa</span>
+        <select
+          class="select select-bordered select-sm w-full"
+          [value]="companyFilter()"
+          [disabled]="bulkDeleting()"
+          (change)="setCompanyFilter($any($event.target).value)"
+        >
+          <option value="ALL">Todas</option>
+          @for (c of companyOptions(); track c.id) {
+            <option [value]="c.id">#{{ c.id }} — {{ c.name }}</option>
+          }
+        </select>
+      </label>
+      <label class="form-control w-full sm:w-56">
+        <span class="label-text text-xs font-medium">Almacén</span>
+        <select
+          class="select select-bordered select-sm w-full"
+          [value]="warehouseFilter()"
+          [disabled]="bulkDeleting()"
+          (change)="setWarehouseFilter($any($event.target).value)"
+        >
+          <option value="ALL">Todos</option>
+          @for (w of warehouses(); track w.id) {
+            <option [value]="w.id">{{ warehouseLabel().get(w.id) }}</option>
           }
         </select>
       </label>
@@ -404,7 +433,7 @@
                 <option [ngValue]="0" disabled>No hay almacenes</option>
               }
               @for (w of warehouses(); track w.id) {
-                <option [ngValue]="w.id">{{ warehouseLabel().get(w.id) }}</option>
+                <option [value]="w.id">{{ warehouseLabel().get(w.id) }}</option>
               }
             </select>
             @if (fieldError('warehouse'); as msg) {
@@ -423,7 +452,7 @@
                 <option [ngValue]="0" disabled>No hay empresas</option>
               }
               @for (c of companies(); track c.id) {
-                <option [ngValue]="c.id">#{{ c.id }} — {{ c.name }}</option>
+                <option [value]="c.id">#{{ c.id }} — {{ c.name }}</option>
               }
             </select>
             @if (fieldError('owner_company'); as msg) {

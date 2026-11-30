@@ -40,47 +40,64 @@
       <input
         type="search"
         class="input input-bordered input-sm w-full"
-        placeholder="Modelo, serie, cliente, marca, ubicación…"
+        placeholder="Modelo, serie, cliente, marca, categoría, ubicación…"
         [value]="searchQuery()"
         (input)="setSearchQuery($any($event.target).value)"
       />
     </label>
-    <label class="form-control w-full sm:w-48">
+    <label class="form-control w-full sm:w-52">
       <span class="label-text">Cliente</span>
       <select
         class="select select-bordered select-sm w-full"
-        [value]="filterClientId() ?? ''"
-        (change)="setFilterClient($any($event.target).value)"
+        [ngModel]="filterClientId()"
+        (ngModelChange)="setFilterClient($event)"
+        [ngModelOptions]="{ standalone: true }"
       >
-        <option value="">Todos</option>
-        @for (c of clients(); track c.id) {
-          <option [value]="c.id">{{ c.name }}</option>
-        }
-      </select>
-    </label>
-    <label class="form-control w-full sm:w-40">
-      <span class="label-text">Marca</span>
-      <select
-        class="select select-bordered select-sm w-full"
-        [value]="filterBrandId() ?? ''"
-        (change)="setFilterBrand($any($event.target).value)"
-      >
-        <option value="">Todas</option>
-        @for (b of brands(); track b.id) {
-          <option [value]="b.id">{{ b.name }}</option>
+        <option [ngValue]="null">Todos</option>
+        @for (c of clientFilterOptions(); track c.id) {
+          <option [ngValue]="c.id">{{ c.name }}</option>
         }
       </select>
     </label>
     <label class="form-control w-full sm:w-44">
+      <span class="label-text">Marca</span>
+      <select
+        class="select select-bordered select-sm w-full"
+        [ngModel]="filterBrandId()"
+        (ngModelChange)="setFilterBrand($event)"
+        [ngModelOptions]="{ standalone: true }"
+      >
+        <option [ngValue]="null">Todas</option>
+        @for (b of brandFilterOptions(); track b.id) {
+          <option [ngValue]="b.id">{{ b.name }}</option>
+        }
+      </select>
+    </label>
+    <label class="form-control w-full sm:w-52">
+      <span class="label-text">Categoría</span>
+      <select
+        class="select select-bordered select-sm w-full"
+        [ngModel]="filterCategoryId()"
+        (ngModelChange)="setFilterCategory($event)"
+        [ngModelOptions]="{ standalone: true }"
+      >
+        <option [ngValue]="null">Todas</option>
+        @for (c of categoryFilterOptions(); track c.id) {
+          <option [ngValue]="c.id">{{ c.name }}</option>
+        }
+      </select>
+    </label>
+    <label class="form-control w-full sm:w-56">
       <span class="label-text">Estado</span>
       <select
         class="select select-bordered select-sm w-full"
-        [value]="filterStatus()"
-        (change)="setFilterStatus($any($event.target).value)"
+        [ngModel]="filterStatus()"
+        (ngModelChange)="setFilterStatus($event)"
+        [ngModelOptions]="{ standalone: true }"
       >
-        <option value="ALL">Todos</option>
+        <option [ngValue]="'ALL'">Todos ({{ statusCounts().total }})</option>
         @for (opt of statusOptions; track opt.value) {
-          <option [value]="opt.value">{{ opt.label }}</option>
+          <option [ngValue]="opt.value">{{ opt.label }} ({{ statusCount(opt.value) }})</option>
         }
       </select>
     </label>
@@ -88,11 +105,12 @@
       <span class="label-text">Por página</span>
       <select
         class="select select-bordered select-sm w-full"
-        [value]="pageSize()"
-        (change)="setPageSize(+$any($event.target).value)"
+        [ngModel]="pageSize()"
+        (ngModelChange)="setPageSize($event)"
+        [ngModelOptions]="{ standalone: true }"
       >
         @for (n of pageSizeOptions; track n) {
-          <option [value]="n">{{ n }}</option>
+          <option [ngValue]="n">{{ n }}</option>
         }
       </select>
     </label>
@@ -100,6 +118,20 @@
       <button type="button" class="btn btn-outline btn-sm w-full sm:w-auto" (click)="clearFilters()">
         Limpiar filtros
       </button>
+    }
+    @if (!loading()) {
+      <p class="text-base-content/60 w-full text-xs">
+        @if (hasActiveFilters()) {
+          Mostrando {{ totalFiltered() }} de {{ statusCounts().total }}.
+        } @else {
+          Catálogo completo: {{ statusCounts().total }}.
+        }
+        {{ statusCounts().active }} activas · {{ statusCounts().outOfService }} fuera de servicio ·
+        {{ statusCounts().decommissioned }} dadas de baja
+        @if (statusCounts().other > 0) {
+          · {{ statusCounts().other }} con otro estado
+        }
+      </p>
     }
   </div>
 
@@ -163,7 +195,9 @@
                   —
                 }
               </td>
-              <td class="whitespace-nowrap">{{ statusLabel(row.status) }}</td>
+              <td class="whitespace-nowrap">
+                <span [class]="statusBadgeClass(row.status)">{{ statusLabel(row.status) }}</span>
+              </td>
               <td class="whitespace-nowrap">
                 {{ lastTouchedAt(row) | shortDateTime }}
               </td>

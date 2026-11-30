@@ -1,7 +1,8 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Component, OnDestroy, OnInit, computed, effect, inject, signal } from '@angular/core';
 import {
   FormBuilder,
+  FormsModule,
   ReactiveFormsModule,
   Validators,
 } from '@angular/forms';
@@ -9,6 +10,7 @@ import { DecimalPipe } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { forkJoin } from 'rxjs';
 import { environment } from '../../../../../environments/environment';
+import { fetchDrfList } from '../../../logistica/services/drf-list';
 import { ShortDateTimePipe } from '../../../../core/pipes/short-datetime.pipe';
 import { AuthService } from '../../../../core/services/auth.service';
 import { formatHttpError } from '../../../../core/utils/api-errors.utils';
@@ -54,7 +56,7 @@ const EMPTY_EVAL = {
 
 @Component({
   selector: 'app-maquinarias-page',
-  imports: [ReactiveFormsModule, RouterLink, DecimalPipe, ShortDateTimePipe],
+  imports: [ReactiveFormsModule, FormsModule, RouterLink, DecimalPipe, ShortDateTimePipe],
   templateUrl: './maquinarias-page.component.html',
 })
 export class MaquinariasPageComponent implements OnInit, OnDestroy {
@@ -73,7 +75,9 @@ export class MaquinariasPageComponent implements OnInit, OnDestroy {
   readonly searchQuery = signal('');
   readonly filterClientId = signal<number | null>(null);
   readonly filterBrandId = signal<number | null>(null);
-  readonly filterStatus = signal<StatusFilter>('ACTIVE');
+  readonly filterCategoryId = signal<number | null>(null);
+  /** `ALL` es el valor de «Todos»: no excluye ningún estado. */
+  readonly filterStatus = signal<StatusFilter>('ALL');
   readonly pageSize = signal(10);
   readonly currentPage = signal(1);
 
@@ -119,41 +123,105 @@ export class MaquinariasPageComponent implements OnInit, OnDestroy {
     return list.slice(0, PICKER_PAGE);
   });
 
+  readonly clientFilterOptions = computed(() => {
+    const byId = new Map<number, ClientOption>();
+    for (const c of this.clients()) byId.set(c.id, c);
+    for (const m of this.items()) {
+      if (!m.client || byId.has(m.client)) continue;
+      byId.set(m.client, {
+        id: m.client,
+        name: m.client_name?.trim() || `Cliente #${m.client}`,
+      });
+    }
+    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  });
+
+  readonly brandFilterOptions = computed(() => {
+    const byId = new Map<number, BrandOption>();
+    for (const b of this.brands()) byId.set(b.id, b);
+    for (const m of this.items()) {
+      if (!m.brand || byId.has(m.brand)) continue;
+      byId.set(m.brand, {
+        id: m.brand,
+        name: m.brand_name?.trim() || `Marca #${m.brand}`,
+      });
+    }
+    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  });
+
+  readonly categoryFilterOptions = computed(() => {
+    const byId = new Map<number, CatalogOption>();
+    for (const c of this.categories()) byId.set(c.id, c);
+    for (const m of this.items()) {
+      if (m.category == null || byId.has(m.category)) continue;
+      byId.set(m.category, {
+        id: m.category,
+        name: m.category_name?.trim() || `Categoría #${m.category}`,
+      });
+    }
+    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  });
+
+  readonly statusCounts = computed(() => {
+    let active = 0;
+    let outOfService = 0;
+    let decommissioned = 0;
+    let other = 0;
+    for (const m of this.items()) {
+      if (m.status === 'ACTIVE') active++;
+      else if (m.status === 'OUT_OF_SERVICE') outOfService++;
+      else if (m.status === 'DECOMMISSIONED') decommissioned++;
+      else other++;
+    }
+    return {
+      total: this.items().length,
+      active,
+      outOfService,
+      decommissioned,
+      other,
+    };
+  });
+
   readonly filteredItems = computed(() => {
     const q = this.searchQuery();
     const clientId = this.filterClientId();
     const brandId = this.filterBrandId();
+    const categoryId = this.filterCategoryId();
     const status = this.filterStatus();
     const clientById = new Map(this.clients().map((c) => [c.id, c.name]));
     const brandById = new Map(this.brands().map((b) => [b.id, b.name]));
 
-    return this.items().filter((m) => {
-      if (clientId != null && m.client !== clientId) return false;
-      if (brandId != null && m.brand !== brandId) return false;
-      if (status !== 'ALL' && (m.status || 'ACTIVE') !== status) return false;
-      if (!q.trim()) return true;
-      const ev = m.electrical_evaluation;
-      const blob = [
-        String(m.id),
-        m.model,
-        m.serial_number,
-        m.location,
-        m.status ?? '',
-        m.category_name ?? '',
-        m.subcategory_name ?? '',
-        m.plate_image_url ?? '',
-        m.daily_working_hours,
-        m.current_hour_meter ?? '',
-        clientById.get(m.client) ?? m.client_name ?? '',
-        brandById.get(m.brand) ?? m.brand_name ?? '',
-        ev?.nominal_voltage ?? '',
-        ev?.starter_type ?? '',
-        ev?.starter_brand ?? '',
-        ev?.control_voltage ?? '',
-        ev?.grounding ?? '',
-      ].join(' ');
-      return textMatchesLooseQuery(blob, q);
-    });
+    return this.items()
+      .filter((m) => {
+        if (clientId != null && Number(m.client) !== clientId) return false;
+        if (brandId != null && Number(m.brand) !== brandId) return false;
+        if (categoryId != null && Number(m.category) !== categoryId) return false;
+        if (status !== 'ALL' && m.status !== status) return false;
+        if (!q.trim()) return true;
+        const ev = m.electrical_evaluation;
+        const blob = [
+          String(m.id),
+          m.model,
+          m.serial_number,
+          m.location,
+          m.status ?? '',
+          this.statusLabel(m.status),
+          m.category_name ?? '',
+          m.subcategory_name ?? '',
+          m.plate_image_url ?? '',
+          m.daily_working_hours,
+          m.current_hour_meter ?? '',
+          clientById.get(m.client) ?? m.client_name ?? '',
+          brandById.get(m.brand) ?? m.brand_name ?? '',
+          ev?.nominal_voltage ?? '',
+          ev?.starter_type ?? '',
+          ev?.starter_brand ?? '',
+          ev?.control_voltage ?? '',
+          ev?.grounding ?? '',
+        ].join(' ');
+        return textMatchesLooseQuery(blob, q);
+      })
+      .sort((a, b) => a.id - b.id);
   });
 
   formSubcategoryOptions(): SubcategoryOption[] {
@@ -170,7 +238,8 @@ export class MaquinariasPageComponent implements OnInit, OnDestroy {
       !!this.searchQuery().trim() ||
       this.filterClientId() != null ||
       this.filterBrandId() != null ||
-      this.filterStatus() !== 'ACTIVE'
+      this.filterCategoryId() != null ||
+      this.filterStatus() !== 'ALL'
     );
   });
 
@@ -288,13 +357,12 @@ export class MaquinariasPageComponent implements OnInit, OnDestroy {
   }
 
   private loadLookups(): void {
+    const page = new HttpParams().set('page_size', '200');
     forkJoin({
       clients: this.clientsApi.listForCompany(),
-      brands: this.http.get<Record<string, unknown>[]>(`${environment.apiUrl}/brands/`),
-      categories: this.http.get<Record<string, unknown>[]>(`${environment.apiUrl}/categories/`),
-      subcategories: this.http.get<Record<string, unknown>[]>(
-        `${environment.apiUrl}/subcategories/`,
-      ),
+      brands: fetchDrfList(this.http, `${environment.apiUrl}/brands/`, page),
+      categories: fetchDrfList(this.http, `${environment.apiUrl}/categories/`, page),
+      subcategories: fetchDrfList(this.http, `${environment.apiUrl}/subcategories/`, page),
     }).subscribe({
       next: ({ clients, brands, categories, subcategories }) => {
         this.clients.set(
@@ -363,15 +431,18 @@ export class MaquinariasPageComponent implements OnInit, OnDestroy {
     this.currentPage.set(1);
   }
 
-  setFilterClient(value: string): void {
-    const id = value === '' ? null : Number(value);
-    this.filterClientId.set(id != null && !Number.isNaN(id) ? id : null);
+  setFilterClient(value: number | string | null): void {
+    this.filterClientId.set(this.parseFilterId(value));
     this.currentPage.set(1);
   }
 
-  setFilterBrand(value: string): void {
-    const id = value === '' ? null : Number(value);
-    this.filterBrandId.set(id != null && !Number.isNaN(id) ? id : null);
+  setFilterBrand(value: number | string | null): void {
+    this.filterBrandId.set(this.parseFilterId(value));
+    this.currentPage.set(1);
+  }
+
+  setFilterCategory(value: number | string | null): void {
+    this.filterCategoryId.set(this.parseFilterId(value));
     this.currentPage.set(1);
   }
 
@@ -388,13 +459,36 @@ export class MaquinariasPageComponent implements OnInit, OnDestroy {
     this.searchQuery.set('');
     this.filterClientId.set(null);
     this.filterBrandId.set(null);
-    this.filterStatus.set('ACTIVE');
+    this.filterCategoryId.set(null);
+    this.filterStatus.set('ALL');
     this.currentPage.set(1);
   }
 
-  setPageSize(n: number): void {
-    if (!Number.isFinite(n) || n < 1) return;
-    this.pageSize.set(n);
+  statusCount(value: MachineStatus): number {
+    const counts = this.statusCounts();
+    if (value === 'ACTIVE') return counts.active;
+    if (value === 'OUT_OF_SERVICE') return counts.outOfService;
+    if (value === 'DECOMMISSIONED') return counts.decommissioned;
+    return 0;
+  }
+
+  statusBadgeClass(status: string): string {
+    if (status === 'ACTIVE') return 'badge badge-sm badge-success';
+    if (status === 'OUT_OF_SERVICE') return 'badge badge-sm badge-warning';
+    if (status === 'DECOMMISSIONED') return 'badge badge-sm badge-ghost';
+    return 'badge badge-sm badge-outline';
+  }
+
+  private parseFilterId(value: number | string | null): number | null {
+    if (value == null || value === '') return null;
+    const id = Number(value);
+    return Number.isFinite(id) ? id : null;
+  }
+
+  setPageSize(n: number | string): void {
+    const size = Number(n);
+    if (!Number.isFinite(size) || size < 1) return;
+    this.pageSize.set(size);
     this.currentPage.set(1);
   }
 
@@ -615,7 +709,7 @@ export class MaquinariasPageComponent implements OnInit, OnDestroy {
   reload(): void {
     this.loading.set(true);
     this.clearErrors('page');
-    this.api.list().subscribe({
+    this.api.listAll().subscribe({
       next: (rows) => {
         this.items.set(rows);
         this.loading.set(false);

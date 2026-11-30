@@ -66,7 +66,8 @@ const FIELD_LABELS: Record<string, string> = {
   priority: 'Prioridad',
   due_at: 'Fecha objetivo',
   request_items: 'Productos solicitados',
-  estimated_lead_time_days: 'Tiempo de espera estimado',
+  estimated_lead_time_days: 'Días de espera del proveedor',
+  quotation_delivery_days: 'Tiempo de entrega al cliente',
   sale_unit_price: 'Precio de venta',
 };
 

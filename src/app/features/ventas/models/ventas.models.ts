@@ -286,7 +286,10 @@ export interface SupplierOfferItem {
   unit_cost: string;
   sale_unit_price: string;
   includes_tax?: boolean;
+  /** Plazo que da el proveedor. Va al historial producto–proveedor. */
   estimated_lead_time_days?: number | null;
+  /** Días que se informan al cliente en la cotización. */
+  quotation_delivery_days?: number | null;
   warranty?: string | null;
   available_locally?: boolean;
   selected?: boolean;
@@ -317,7 +320,10 @@ export interface SupplierOfferItemWrite {
   unit_cost: string;
   sale_unit_price: string;
   includes_tax?: boolean;
+  /** Plazo que da el proveedor. Va al historial producto–proveedor. */
   estimated_lead_time_days?: number | null;
+  /** Días que se informan al cliente en la cotización. */
+  quotation_delivery_days?: number | null;
   warranty?: string;
   available_locally?: boolean;
   selected?: boolean;

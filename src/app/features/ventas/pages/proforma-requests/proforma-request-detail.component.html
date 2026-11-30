@@ -344,7 +344,15 @@
                           >
                             <p class="text-xs font-medium leading-snug">{{ cell.supplierName }}</p>
                             <p class="mt-0.5 text-sm font-semibold">{{ cell.money }} {{ line.sale_unit_price }}</p>
-                            <p class="text-xs text-base-content/60">{{ leadLabel(line.estimated_lead_time_days ?? null) }}</p>
+                            @if (isLogisticsRole()) {
+                              <p class="text-xs text-base-content/70">Costo: {{ cell.money }} {{ line.unit_cost }}</p>
+                            }
+                            <p class="text-xs text-base-content/60">
+                              Proveedor: {{ leadLabel(line.estimated_lead_time_days ?? null) }}
+                            </p>
+                            <p class="text-xs text-base-content/60">
+                              Cliente: {{ leadLabel(line.quotation_delivery_days ?? null) }}
+                            </p>
                             <p class="mt-1 text-[11px] font-medium" [class.text-primary]="line.selected">
                               {{ line.selected ? 'Compramos aquí' : 'Elegir' }}
                             </p>
@@ -642,7 +650,7 @@
                             }
                           </label>
                           <label class="flex w-full flex-col gap-1">
-                            <span class="text-xs font-medium">Días de espera</span>
+                            <span class="text-xs font-medium">Días de espera del proveedor</span>
                             <input
                               class="input input-bordered input-sm w-full"
                               type="number"
@@ -657,7 +665,27 @@
                             />
                             @if (leadTimeHint(line); as hint) {
                               <span class="text-[11px] text-base-content/60">{{ hint }}</span>
+                            } @else {
+                              <span class="text-[11px] text-base-content/60">Va al historial de este proveedor por producto.</span>
                             }
+                          </label>
+                          <label class="flex w-full flex-col gap-1">
+                            <span class="text-xs font-medium">Tiempo de entrega al cliente</span>
+                            <input
+                              class="input input-bordered input-sm w-full"
+                              type="number"
+                              min="0"
+                              [value]="line.quotation_delivery_days ?? ''"
+                              (input)="
+                                updateOfferLine(line.itemId, {
+                                  quotation_delivery_days:
+                                    $any($event.target).value === '' ? null : +$any($event.target).value,
+                                })
+                              "
+                            />
+                            <span class="text-[11px] text-base-content/60">
+                              Va en la cotización. Puede ser mayor que el plazo del proveedor.
+                            </span>
                           </label>
                           <label class="flex w-full flex-col gap-1 sm:col-span-2">
                             <span class="text-xs font-medium">Garantía</span>

@@ -1,7 +1,9 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable, map, of, switchMap } from 'rxjs';
+import { Observable, forkJoin, of } from 'rxjs';
+import { catchError, map, switchMap } from 'rxjs';
 import { environment } from '../../../../environments/environment';
+import { fetchDrfList } from '../../logistica/services/drf-list';
 import type {
   ElectricalEvaluation,
   ElectricalEvaluationWritePayload,
@@ -108,20 +110,39 @@ function normalizeMachine(row: Record<string, unknown>): Machine {
     daily_working_hours: optNum(row['daily_working_hours']) ?? 0,
     current_hour_meter: optNum(row['current_hour_meter']),
     location: String(row['location'] ?? ''),
-    status: optStr(row['status']) ?? 'ACTIVE',
+    status: canonicalMachineStatus(row['status']),
     electrical_evaluation: normalizeElectricalEvaluation(row['electrical_evaluation']),
     created_at: optStr(row['created_at']),
     updated_at: optStr(row['updated_at']),
   };
 }
 
-function unwrapList(raw: unknown): Record<string, unknown>[] {
-  if (Array.isArray(raw)) return raw as Record<string, unknown>[];
-  if (raw && typeof raw === 'object' && 'results' in raw) {
-    const results = (raw as { results: unknown }).results;
-    if (Array.isArray(results)) return results as Record<string, unknown>[];
+/** Unifica variantes del API (`Activa`, `fuera de servicio`, etc.) al enum del front. */
+export function canonicalMachineStatus(raw: unknown): string {
+  let value = raw;
+  if (value && typeof value === 'object') {
+    const o = value as Record<string, unknown>;
+    value = o['value'] ?? o['code'] ?? o['name'] ?? null;
   }
-  return [];
+  const text = optStr(value)?.trim() ?? '';
+  if (!text) return 'ACTIVE';
+  const key = text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+  if (key === 'ACTIVE' || key === 'ACTIVA' || key === 'ACTIVO') return 'ACTIVE';
+  if (key === 'OUT_OF_SERVICE' || key === 'FUERA_DE_SERVICIO') return 'OUT_OF_SERVICE';
+  if (
+    key === 'DECOMMISSIONED' ||
+    key === 'DADA_DE_BAJA' ||
+    key === 'BAJA' ||
+    key === 'INACTIVA' ||
+    key === 'INACTIVE'
+  ) {
+    return 'DECOMMISSIONED';
+  }
+  return text;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -130,7 +151,7 @@ export class MachineService {
   private readonly base = `${environment.apiUrl}/servicios/machines`;
 
   list(filters?: MachineListFilters): Observable<Machine[]> {
-    let params = new HttpParams();
+    let params = new HttpParams().set('page_size', '200');
     if (filters?.client_id != null) {
       params = params.set('client_id', String(filters.client_id));
     }
@@ -140,8 +161,35 @@ export class MachineService {
     if (filters?.status?.trim()) {
       params = params.set('status', filters.status.trim());
     }
-    return this.http.get<unknown>(`${this.base}/`, { params }).pipe(
-      map((raw) => unwrapList(raw).map((r) => normalizeMachine(r))),
+    return fetchDrfList(this.http, `${this.base}/`, params).pipe(
+      map((rows) => {
+        const byId = new Map<number, Machine>();
+        for (const row of rows) {
+          const machine = normalizeMachine(row);
+          if (Number.isFinite(machine.id)) byId.set(machine.id, machine);
+        }
+        return [...byId.values()];
+      }),
+    );
+  }
+
+  /**
+   * Catálogo completo. El listado sin `status` puede devolver solo activas;
+   * se piden también fuera de servicio y dadas de baja y se unen por id.
+   */
+  listAll(): Observable<Machine[]> {
+    const statuses = ['ACTIVE', 'OUT_OF_SERVICE', 'DECOMMISSIONED'];
+    return forkJoin([
+      this.list(),
+      ...statuses.map((status) => this.list({ status }).pipe(catchError(() => of<Machine[]>([])))),
+    ]).pipe(
+      map((groups) => {
+        const byId = new Map<number, Machine>();
+        for (const group of groups) {
+          for (const row of group) byId.set(row.id, row);
+        }
+        return [...byId.values()].sort((a, b) => a.id - b.id);
+      }),
     );
   }
 
