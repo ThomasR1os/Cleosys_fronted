@@ -1560,14 +1560,15 @@ export class QuotationsPageComponent implements OnInit {
         this.sellerEligibleIdsFromContacts.set(ids);
         this.sellerContactsLoading.set(false);
         if (this.auth.isAdmin()) this.syncSellerFormToAllowedList();
-        /** Un solo contacto en el cliente → es el atendido habitual; preseleccionar si aún no hay FK. */
+        /** Un solo contacto visible → preseleccionar si aún no hay FK. En Ventas, solo los suyos. */
+        const visible = this.restrictContactsToCurrentAdvisor(contacts);
         if (
           this.modalOpen() &&
           !this.quotationModalReadonly() &&
-          contacts.length === 1 &&
+          visible.length === 1 &&
           this.form.controls.client_contact.value == null
         ) {
-          this.form.patchValue({ client_contact: contacts[0].id }, { emitEvent: false });
+          this.form.patchValue({ client_contact: visible[0].id }, { emitEvent: false });
         }
         done?.();
       },
@@ -1611,6 +1612,76 @@ export class QuotationsPageComponent implements OnInit {
   contactOptionLabel(c: ClientContactRow): string {
     const full = `${c.contact_first_name ?? ''} ${c.contact_last_name ?? ''}`.trim();
     return full || `Contacto #${c.id}`;
+  }
+
+  /** Rol Ventas: en la cotización solo ve los contactos que tiene asignados. */
+  isSalesAdvisor(): boolean {
+    return this.auth.me()?.profile?.role === 'VENTAS';
+  }
+
+  /**
+   * Opciones del selector «Contacto (atención)».
+   * Ventas: contactos cuyo vendedor es el usuario actual.
+   * Demás roles: todos los contactos del cliente.
+   * Si la cotización ya tiene un contacto fuera de esa lista, se mantiene para no perderlo al guardar.
+   */
+  contactsForQuotationPicker(): ClientContactRow[] {
+    const all = this.quotationClientContacts();
+    const visible = this.restrictContactsToCurrentAdvisor(all);
+    const selectedId = this.form.controls.client_contact.value;
+    if (selectedId == null || selectedId <= 0 || visible.some((c) => c.id === selectedId)) {
+      return visible;
+    }
+    const current = all.find((c) => c.id === selectedId);
+    if (current) return [current, ...visible];
+    const detail = this.editingQuotationRow()?.client_contact_detail;
+    if (detail?.id === selectedId) {
+      return [
+        {
+          id: detail.id,
+          client: this.form.controls.client.value,
+          contact_first_name: detail.contact_first_name ?? '',
+          contact_last_name: detail.contact_last_name ?? '',
+          email: detail.email,
+          phone: detail.phone,
+        },
+        ...visible,
+      ];
+    }
+    return visible;
+  }
+
+  /** En roles distintos de Ventas, el nombre incluye al asesor dueño del contacto. */
+  contactPickerLabel(c: ClientContactRow): string {
+    const name = this.contactOptionLabel(c);
+    if (this.isSalesAdvisor()) return name;
+    const advisor = this.contactAdvisorLabel(c);
+    return advisor ? `${name} · ${advisor}` : name;
+  }
+
+  private restrictContactsToCurrentAdvisor(contacts: ClientContactRow[]): ClientContactRow[] {
+    if (!this.isSalesAdvisor()) return contacts;
+    const me = this.myUserId();
+    if (me == null) return [];
+    return contacts.filter((c) => this.contactAssignedToUser(c, me));
+  }
+
+  /** El contacto pertenece al asesor cuando `user` (o el encargado anidado) es ese usuario. */
+  private contactAssignedToUser(c: ClientContactRow, userId: number): boolean {
+    if (c.user != null && c.user > 0) return c.user === userId;
+    if (c.owner_user?.id === userId) return true;
+    if (c.encargado?.id === userId) return true;
+    if (c.owner != null && c.owner > 0) return c.owner === userId;
+    return false;
+  }
+
+  private contactAdvisorLabel(c: ClientContactRow): string {
+    const fromEncargado = c.encargado?.nombre?.trim();
+    if (fromEncargado) return fromEncargado;
+    const owner = c.owner_user;
+    if (!owner) return '';
+    const full = `${owner.first_name ?? ''} ${owner.last_name ?? ''}`.trim();
+    return full || owner.username || '';
   }
 
   /** Listado / PDF: prioriza `user_detail` del API, luego catálogo. */
@@ -2276,8 +2347,9 @@ export class QuotationsPageComponent implements OnInit {
     const discAmt = this.previewDiscountAmount();
     const finalNet = Math.max(0, sub - discAmt);
     let clientContactId = v.client_contact ?? null;
-    if (clientContactId == null && v.client > 0 && this.quotationClientContacts().length === 1) {
-      clientContactId = this.quotationClientContacts()[0].id;
+    const visibleContacts = this.restrictContactsToCurrentAdvisor(this.quotationClientContacts());
+    if (clientContactId == null && v.client > 0 && visibleContacts.length === 1) {
+      clientContactId = visibleContacts[0].id;
     }
     const body: Record<string, unknown> = {
       quotation_type: v.quotation_type,
@@ -3114,6 +3186,7 @@ export class QuotationsPageComponent implements OnInit {
     row: QuotationRow,
   ): Promise<{ blob: Blob; filename: string }> {
     await this.loadSalesUsersCatalogIfEmpty();
+    row = await this.enrichRowContactForPdf(row);
     await this.ensureQuotationLinesAsync(row.id);
     const qpLines = this.linesForQuotationId(row.id);
     const creatorUser = await this.resolveCreatorUserForPdf(row);
@@ -3162,6 +3235,42 @@ export class QuotationsPageComponent implements OnInit {
       companyPdf.companyRuc,
     );
     return { blob, filename };
+  }
+
+  /**
+   * Si la cotización tiene `client_contact` pero el listado no trajo el nombre,
+   * lo resuelve para imprimir «Atención» en el PDF.
+   */
+  private async enrichRowContactForPdf(row: QuotationRow): Promise<QuotationRow> {
+    if (this.quotationClientContactDisplayName(row) !== '—') return row;
+    const contactId = row.client_contact;
+    if (contactId == null || contactId <= 0 || row.client <= 0) return row;
+    const cached = this.quotationClientContacts().find(
+      (c) => c.id === contactId && c.client === row.client,
+    );
+    let contact = cached;
+    if (!contact) {
+      try {
+        const contacts = await firstValueFrom(
+          this.clientContactsApi.listForClient(row.client).pipe(catchError(() => of([] as ClientContactRow[]))),
+        );
+        contact = contacts.find((c) => c.id === contactId);
+      } catch {
+        contact = undefined;
+      }
+    }
+    if (!contact) return row;
+    return {
+      ...row,
+      client_contact_detail: {
+        id: contact.id,
+        contact_first_name: contact.contact_first_name ?? '',
+        contact_last_name: contact.contact_last_name ?? '',
+        nombre: this.contactOptionLabel(contact),
+        email: contact.email ?? null,
+        phone: contact.phone ?? null,
+      },
+    };
   }
 
   /**
@@ -4140,6 +4249,7 @@ export class QuotationsPageComponent implements OnInit {
     client: ClientRow | undefined,
     commercializerName: string,
     commercializerRuc: string,
+    attentionName?: string | null,
   ): number {
     const colGap = 4;
     const colW = (tableInnerW - colGap) / 2;
@@ -4157,6 +4267,10 @@ export class QuotationsPageComponent implements OnInit {
     let rightY = titleY + 6;
 
     leftY = this.pdfPdfBoldLabelParagraphAt(doc, T, leftX, colW, leftY, 'Señores:', client?.name ?? '—');
+    const attention = attentionName?.trim();
+    if (attention && attention !== '—') {
+      leftY = this.pdfPdfBoldLabelParagraphAt(doc, T, leftX, colW, leftY, 'Atención:', attention);
+    }
     leftY = this.pdfPdfBoldLabelParagraphAt(
       doc,
       T,
@@ -4438,7 +4552,17 @@ export class QuotationsPageComponent implements OnInit {
 
     const drawCompresoresPageHeaderContent = (title: string, yyStart: number): number => {
       let yy = yyStart;
-      yy = this.drawPdfQuotationClienteComercializador(doc, T, margin, tableInnerW, yy, client, companyRazonSocial, companyRuc);
+      yy = this.drawPdfQuotationClienteComercializador(
+        doc,
+        T,
+        margin,
+        tableInnerW,
+        yy,
+        client,
+        companyRazonSocial,
+        companyRuc,
+        this.quotationClientContactDisplayName(row),
+      );
       yy = drawCompresoresSeparators(yy - 2);
       yy = drawCompresoresSectionTitle(title, yy);
       return yy;
@@ -4469,6 +4593,7 @@ export class QuotationsPageComponent implements OnInit {
       client,
       companyRazonSocial,
       companyRuc,
+      this.quotationClientContactDisplayName(row),
     );
     y = drawCompresoresSeparators(y - 2);
 
@@ -5009,6 +5134,7 @@ export class QuotationsPageComponent implements OnInit {
       client,
       companyRazonSocial,
       companyRuc,
+      this.quotationClientContactDisplayName(row),
     );
 
     doc.setDrawColor(...T.border);

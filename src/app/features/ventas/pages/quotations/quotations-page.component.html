@@ -463,7 +463,28 @@
           }
         </label>
 
-        <!-- Campo "Contacto (atención)" removido por requerimiento -->
+        @if (form.controls.client.value > 0) {
+          <label class="form-control w-full sm:col-span-2">
+            <span class="label-text">Contacto (atención)</span>
+            <select class="select select-bordered w-full" formControlName="client_contact">
+              <option [ngValue]="null">— Sin contacto —</option>
+              @for (c of contactsForQuotationPicker(); track c.id) {
+                <option [ngValue]="c.id">{{ contactPickerLabel(c) }}</option>
+              }
+            </select>
+            @if (sellerContactsLoading()) {
+              <span class="label-text-alt text-base-content/50">Cargando contactos…</span>
+            } @else if (quotationClientContacts().length === 0) {
+              <span class="label-text-alt">Este cliente no tiene contactos.</span>
+            } @else if (isSalesAdvisor() && contactsForQuotationPicker().length === 0) {
+              <span class="label-text-alt">Este cliente no tiene contactos asignados a usted.</span>
+            } @else if (isSalesAdvisor()) {
+              <span class="label-text-alt">Solo aparecen los contactos asignados a usted.</span>
+            } @else {
+              <span class="label-text-alt">Aparecen todos los contactos del cliente.</span>
+            }
+          </label>
+        }
 
         @if (auth.isAdmin()) {
           <label class="form-control w-full sm:col-span-2">

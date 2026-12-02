@@ -152,6 +152,16 @@ function attachmentFileProblem(file: File): string | null {
 
 type ListTab = 'all' | 'mine' | 'unassigned' | 'waiting' | 'done';
 
+const CREATE_FLOW_KEY = 'proforma-create-flow';
+
+interface SavedCreateFlow {
+  requestId: number;
+  step: 'recommend' | 'manual';
+  manualPath: 'pick' | 'logistics' | null;
+  open: boolean;
+  selectedRecKeys: string[];
+}
+
 @Component({
   selector: 'app-proforma-requests-page',
   imports: [
@@ -405,6 +415,8 @@ export class ProformaRequestsPageComponent implements OnInit {
   readonly recommendError = signal<string | null>(null);
   readonly createFlowRow = signal<ProformaRequestRow | null>(null);
   readonly createFlowStep = signal<'recommend' | 'manual'>('recommend');
+  /** Último paso del alta, para retomarlo si se recarga la página. */
+  readonly savedCreateFlow = signal<SavedCreateFlow | null>(null);
   readonly selectedRecKeys = signal<string[]>([]);
   readonly manualPath = signal<'pick' | 'logistics' | null>(null);
   readonly catalogQuery = signal('');
@@ -515,6 +527,8 @@ export class ProformaRequestsPageComponent implements OnInit {
     if (Number.isInteger(detalle) && detalle > 0) {
       this.detailId.set(detalle);
     }
+    this.savedCreateFlow.set(this.readSavedCreateFlow());
+    this.restoreCreateFlowIfOpen();
   }
 
   rowWorkflow(row: ProformaRequestRow): ProformaWorkflowStatus {
@@ -1000,6 +1014,33 @@ export class ProformaRequestsPageComponent implements OnInit {
     return me != null && row.assigned_user === me;
   }
 
+  /** El alta sigue en ventas y todavía no hay cotización: se puede retomar el paso. */
+  canResumeCreateFlow(row: ProformaRequestRow): boolean {
+    if (!this.canEdit(row) || row.quotation != null) return false;
+    const wf = this.rowWorkflow(row);
+    return wf === 'DRAFT' || wf === 'PENDING_SALES' || wf === 'STOCK_REVIEW';
+  }
+
+  resumeStepLabel(row: ProformaRequestRow): string {
+    const saved = this.savedCreateFlow();
+    if (saved?.requestId === row.id && saved.step === 'manual') return 'Cotizar o derivar';
+    return 'Recomendación';
+  }
+
+  /** Abre el asistente en el último paso guardado, o en la recomendación si no hay uno. */
+  resumeCreateFlow(row: ProformaRequestRow): void {
+    if (!this.canResumeCreateFlow(row)) return;
+    const saved = this.savedCreateFlow();
+    const same = saved?.requestId === row.id ? saved : null;
+    this.openCreateFlowAt(
+      row.id,
+      same?.step ?? 'recommend',
+      same?.step === 'manual' ? (same.manualPath ?? null) : null,
+      same?.selectedRecKeys ?? [],
+      row,
+    );
+  }
+
   onListSearchInput(ev: Event): void {
     this.listSearchQuery.set((ev.target as HTMLInputElement).value);
     this.resetListPagingAfterFilter();
@@ -1111,6 +1152,7 @@ export class ProformaRequestsPageComponent implements OnInit {
     if (cached?.length) {
       this.items.set(cached);
       this.clampPageIndex();
+      this.syncCreateFlowWithList(cached);
       this.loading.set(false);
       this.loadingMore.set(false);
       return;
@@ -1123,6 +1165,7 @@ export class ProformaRequestsPageComponent implements OnInit {
         if (ticket !== this.listTicket) return;
         this.items.set(page.rows);
         this.clampPageIndex();
+        this.syncCreateFlowWithList(page.rows);
         this.loading.set(false);
         this.loadingMore.set(!page.done);
       },
@@ -2175,7 +2218,10 @@ export class ProformaRequestsPageComponent implements OnInit {
     this.modalOpen.set(false);
     this.reload();
     this.loadTaskSummary();
-    if (promptId != null) this.startCreateFlow(promptId);
+    if (promptId != null) {
+      this.api.notifyCommercial(promptId).subscribe({ error: () => undefined });
+      this.startCreateFlow(promptId);
+    }
   }
 
   recMatchKey(lineIndex: number, productId: number): string {
@@ -2191,6 +2237,120 @@ export class ProformaRequestsPageComponent implements OnInit {
     this.selectedRecKeys.update((keys) =>
       keys.includes(key) ? keys.filter((item) => item !== key) : [...keys, key],
     );
+    this.persistCreateFlow(true);
+  }
+
+  private readSavedCreateFlow(): SavedCreateFlow | null {
+    try {
+      const raw = sessionStorage.getItem(CREATE_FLOW_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<SavedCreateFlow>;
+      const requestId = Number(parsed.requestId);
+      if (!Number.isInteger(requestId) || requestId <= 0) return null;
+      const step = parsed.step === 'manual' ? 'manual' : 'recommend';
+      const manualPath =
+        parsed.manualPath === 'pick' || parsed.manualPath === 'logistics' ? parsed.manualPath : null;
+      const selectedRecKeys = Array.isArray(parsed.selectedRecKeys)
+        ? parsed.selectedRecKeys.filter((key): key is string => typeof key === 'string')
+        : [];
+      return { requestId, step, manualPath, open: parsed.open === true, selectedRecKeys };
+    } catch {
+      return null;
+    }
+  }
+
+  private persistCreateFlow(open: boolean): void {
+    const requestId = this.recommendRequestId();
+    if (requestId == null) return;
+    const payload: SavedCreateFlow = {
+      requestId,
+      step: this.createFlowStep(),
+      manualPath: this.manualPath(),
+      open,
+      selectedRecKeys: this.selectedRecKeys(),
+    };
+    try {
+      sessionStorage.setItem(CREATE_FLOW_KEY, JSON.stringify(payload));
+    } catch {
+      return;
+    }
+    this.savedCreateFlow.set(payload);
+  }
+
+  private clearSavedCreateFlow(): void {
+    try {
+      sessionStorage.removeItem(CREATE_FLOW_KEY);
+    } catch {
+      /* El navegador puede bloquear sessionStorage. */
+    }
+    this.savedCreateFlow.set(null);
+  }
+
+  private restoreCreateFlowIfOpen(): void {
+    const saved = this.savedCreateFlow();
+    if (!saved?.open) return;
+    this.openCreateFlowAt(saved.requestId, saved.step, saved.manualPath, saved.selectedRecKeys, null);
+  }
+
+  private openCreateFlowAt(
+    requestId: number,
+    step: 'recommend' | 'manual',
+    manualPath: 'pick' | 'logistics' | null,
+    selectedRecKeys: string[],
+    row: ProformaRequestRow | null,
+  ): void {
+    if (row) this.createFlowRow.set(row);
+    this.recommendRequestId.set(requestId);
+    this.selectedRecKeys.set(selectedRecKeys);
+    this.createFlowStep.set(step);
+    this.manualPath.set(step === 'manual' ? manualPath : null);
+    this.recommendError.set(null);
+    this.logisticsError.set(null);
+    this.recommendOpen.set(true);
+    if (step === 'manual') this.recommendPhase.set('result');
+    this.persistCreateFlow(true);
+    if (step === 'manual' && manualPath === 'pick') this.openCatalogPick();
+    if (step === 'manual' && manualPath === 'logistics') this.openLogisticsAssign();
+    this.loadSavedRecommendation(requestId);
+  }
+
+  /** Recupera la recomendación ya generada. Si aún no existe y el paso es ese, la pide. */
+  private loadSavedRecommendation(requestId: number): void {
+    if (this.createFlowStep() === 'recommend') {
+      this.recommendPhase.set('loading');
+      this.recommend.set(null);
+    }
+    this.api.getRecommendation(requestId).subscribe({
+      next: (rec) => {
+        if (this.recommendRequestId() !== requestId) return;
+        this.recommend.set(rec);
+        if (this.createFlowStep() === 'recommend') this.recommendPhase.set('result');
+      },
+      error: (err) => {
+        if (this.recommendRequestId() !== requestId || this.createFlowStep() !== 'recommend') return;
+        if (err instanceof HttpErrorResponse && err.status === 404) {
+          this.runRecommendation(requestId);
+          return;
+        }
+        this.recommendError.set(this.fmt(err));
+        this.recommendPhase.set('error');
+      },
+    });
+  }
+
+  private syncCreateFlowWithList(rows: ProformaRequestRow[]): void {
+    const id = this.recommendRequestId() ?? this.savedCreateFlow()?.requestId ?? null;
+    if (id == null) return;
+    const row = rows.find((item) => item.id === id);
+    if (!row) return;
+    if (this.recommendRequestId() === id) this.createFlowRow.set(row);
+    if (!this.canResumeCreateFlow(row)) {
+      if (this.recommendOpen() && this.recommendRequestId() === id) {
+        this.recommendOpen.set(false);
+        this.recommend.set(null);
+      }
+      this.clearSavedCreateFlow();
+    }
   }
 
   private startCreateFlow(requestId: number): void {
@@ -2204,6 +2364,7 @@ export class ProformaRequestsPageComponent implements OnInit {
     this.pickedCatalog.set(null);
     this.logisticsError.set(null);
     this.recommendOpen.set(true);
+    this.persistCreateFlow(true);
     this.runRecommendation(requestId);
   }
 
@@ -2218,6 +2379,7 @@ export class ProformaRequestsPageComponent implements OnInit {
     this.recommendError.set(null);
     this.recommendPhase.set('loading');
     this.recommendOpen.set(true);
+    this.persistCreateFlow(true);
     this.api.getRecommendation(row.id).subscribe({
       next: (rec) => {
         if (this.recommendRequestId() !== row.id) return;
@@ -2246,6 +2408,7 @@ export class ProformaRequestsPageComponent implements OnInit {
     this.recommendPhase.set('loading');
     this.recommendError.set(null);
     this.createFlowStep.set('recommend');
+    this.persistCreateFlow(true);
     this.api.recommend(requestId).subscribe({
       next: (rec) => {
         if (this.recommendRequestId() !== requestId) return;
@@ -2262,6 +2425,7 @@ export class ProformaRequestsPageComponent implements OnInit {
 
   closeRecommend(): void {
     if (this.recommendPhase() === 'loading' || this.logisticsSending()) return;
+    this.persistCreateFlow(false);
     this.recommendOpen.set(false);
     this.recommend.set(null);
     this.recommendError.set(null);
@@ -2275,16 +2439,19 @@ export class ProformaRequestsPageComponent implements OnInit {
     this.createFlowStep.set('manual');
     this.manualPath.set(null);
     this.logisticsError.set(null);
+    this.persistCreateFlow(true);
   }
 
   backToRecommendations(): void {
     this.createFlowStep.set('recommend');
     this.manualPath.set(null);
+    this.persistCreateFlow(true);
   }
 
   openCatalogPick(): void {
     this.manualPath.set('pick');
     this.pickedCatalog.set(null);
+    this.persistCreateFlow(true);
     if (this.catalogProducts().length) return;
     this.catalogLoading.set(true);
     this.productsApi.list().subscribe({
@@ -2303,6 +2470,7 @@ export class ProformaRequestsPageComponent implements OnInit {
     this.manualPath.set('logistics');
     this.logisticsUserId.set(0);
     this.logisticsError.set(null);
+    this.persistCreateFlow(true);
     this.logisticsUsersLoading.set(true);
     forkJoin([this.api.assignableUsers('LOGISTICA'), this.api.assignableUsers('ADMIN')]).subscribe({
       next: ([logistics, admin]) => {
@@ -2357,6 +2525,7 @@ export class ProformaRequestsPageComponent implements OnInit {
   private goToQuotationWithProducts(products: { id: number; qty: number; inStock?: boolean }[]): void {
     const row = this.createFlowRow();
     if (!row) return;
+    this.persistCreateFlow(false);
     this.recommendOpen.set(false);
     void this.router.navigate(['/ventas/cotizaciones'], {
       queryParams: {
@@ -2419,9 +2588,14 @@ export class ProformaRequestsPageComponent implements OnInit {
       .subscribe({
         next: () => this.afterSaveOk(),
         error: (err) => {
+          const promptId = this.recommendPromptForId;
+          this.recommendPromptForId = null;
           this.saving.set(false);
           this.loadAttachments(requestId);
           this.reload();
+          if (promptId != null) {
+            this.api.notifyCommercial(promptId).subscribe({ error: () => undefined });
+          }
           this.errorMessage.set(
             `La solicitud #${requestId} se guardó, pero no se pudieron subir todos los archivos. ${this.fmt(err)}`,
           );

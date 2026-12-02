@@ -463,6 +463,11 @@ export class ProformaRequestService {
       .pipe(tap(() => this.listCache.invalidate()));
   }
 
+  /** Correo de la derivación inicial a comercial, con datos, cuadro e imágenes. */
+  notifyCommercial(id: number): Observable<{ status: string }> {
+    return this.http.post<{ status: string }>(`${this.base}/${id}/notify-commercial/`, {});
+  }
+
   requestInformation(
     id: number,
     body: { question: string; item?: number | null },

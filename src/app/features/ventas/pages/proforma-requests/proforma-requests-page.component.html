@@ -255,10 +255,30 @@
             @for (row of pagedItems(); track row.id) {
               <tr class="cursor-pointer hover:bg-base-200/60" (click)="openDetail(row)">
                 <td>
-                  <div class="font-semibold text-primary">{{ requestCode(row) }}</div>
+                  @if (canResumeCreateFlow(row)) {
+                    <button
+                      type="button"
+                      class="font-semibold text-primary hover:underline"
+                      title="Volver al paso en el que quedó esta solicitud"
+                      (click)="$event.stopPropagation(); resumeCreateFlow(row)"
+                    >
+                      {{ requestCode(row) }}
+                    </button>
+                  } @else {
+                    <div class="font-semibold text-primary">{{ requestCode(row) }}</div>
+                  }
                   <div class="text-xs text-base-content/60">
                     {{ taskCode(row) || 'Sin tarea' }} · {{ typeLabel(row.proforma_type) }}
                   </div>
+                  @if (canResumeCreateFlow(row)) {
+                    <button
+                      type="button"
+                      class="btn btn-link btn-xs mt-0.5 h-auto min-h-0 px-0 text-primary"
+                      (click)="$event.stopPropagation(); resumeCreateFlow(row)"
+                    >
+                      Continuar · {{ resumeStepLabel(row) }}
+                    </button>
+                  }
                 </td>
                 <td class="max-w-[14rem]">
                   <div class="font-medium leading-snug">{{ clientDisplayName(row) }}</div>

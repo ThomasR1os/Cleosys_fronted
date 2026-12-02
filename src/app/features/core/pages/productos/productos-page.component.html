@@ -345,6 +345,33 @@
                     <button
                       type="button"
                       class="btn btn-ghost btn-sm btn-square"
+                      title="Duplicar"
+                      aria-label="Duplicar"
+                      (click)="openDuplicate(row)"
+                    >
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke-width="1.5"
+                        class="h-4 w-4 stroke-current"
+                        aria-hidden="true"
+                      >
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          d="M8 7.5V6.75A2.25 2.25 0 0 1 10.25 4.5h7.5A2.25 2.25 0 0 1 20 6.75v7.5a2.25 2.25 0 0 1-2.25 2.25H17"
+                        />
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          d="M4 9.75A2.25 2.25 0 0 1 6.25 7.5h7.5A2.25 2.25 0 0 1 16 9.75v7.5A2.25 2.25 0 0 1 13.75 19.5h-7.5A2.25 2.25 0 0 1 4 17.25v-7.5Z"
+                        />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm btn-square"
                       title="Editar"
                       aria-label="Editar"
                       (click)="openEdit(row)"
@@ -435,10 +462,21 @@
     <div class="modal-box max-h-[92vh] max-w-4xl overflow-y-auto px-4 py-5 sm:px-8">
       <header class="mb-5 border-b border-base-300 pb-4">
         <h2 class="text-lg font-bold">
-          {{ editingId() == null ? 'Nuevo producto' : 'Editar producto' }}
+          @if (editingId() != null) {
+            Editar producto
+          } @else if (duplicating()) {
+            Duplicar producto
+          } @else {
+            Nuevo producto
+          }
         </h2>
         <p class="text-base-content/60 mt-1 text-sm">
-          Los apartados van de lo general a la ficha técnica. Solo SKU y descripción son obligatorios.
+          @if (duplicating()) {
+            Copia de <strong>{{ duplicateSourceSku() }}</strong>. El SKU propuesto es nuevo; ajústalo si
+            quieres y guarda para crear el producto. Las imágenes no se copian.
+          } @else {
+            Los apartados van de lo general a la ficha técnica. Solo SKU y descripción son obligatorios.
+          }
         </p>
       </header>
 

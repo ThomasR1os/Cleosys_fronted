@@ -174,6 +174,9 @@ export class ProductosPageComponent implements OnInit {
   readonly errorMessage = signal<string | null>(null);
   readonly modalOpen = signal(false);
   readonly editingId = signal<number | null>(null);
+  /** Alta precargada desde otro producto (el SKU propuesto ya es único). */
+  readonly duplicating = signal(false);
+  readonly duplicateSourceSku = signal('');
   /** Producto cuya ficha PDF se está generando. */
   readonly fichaPdfBusyId = signal<number | null>(null);
   /** Resultado de comprobar si el SKU ya existe en el catálogo. */
@@ -650,6 +653,8 @@ export class ProductosPageComponent implements OnInit {
 
   openNew(): void {
     this.editingId.set(null);
+    this.duplicating.set(false);
+    this.duplicateSourceSku.set('');
     this.resetSkuCheck();
     this.form.reset({
       id: null,
@@ -675,6 +680,8 @@ export class ProductosPageComponent implements OnInit {
 
   openEdit(row: Product): void {
     this.editingId.set(row.id);
+    this.duplicating.set(false);
+    this.duplicateSourceSku.set('');
     this.resetSkuCheck();
     this.modalOpen.set(true);
     this.form.patchValue({
@@ -703,6 +710,54 @@ export class ProductosPageComponent implements OnInit {
     });
   }
 
+  /** Abre el alta con los datos del producto y un SKU que aún no existe. */
+  openDuplicate(row: Product): void {
+    if (!this.auth.canWriteProducts()) return;
+    this.editingId.set(null);
+    this.duplicating.set(true);
+    this.duplicateSourceSku.set(row.sku);
+    this.resetSkuCheck();
+    this.modalOpen.set(true);
+    this.form.patchValue({
+      id: null,
+      sku: this.uniqueCopySku(row.sku),
+      description: row.description,
+      category: this.resolveProductCategoryId(row),
+      subcategory: this.coerceFk(row.subcategory),
+      type: this.coerceFk(row.type),
+      brand: this.coerceFk(row.brand),
+      unit_measurement: this.coerceFk(row.unit_measurement),
+      datasheet: row.datasheet ?? '',
+      price: row.price ?? null,
+      rental_price_without_operator: row.rental_price_without_operator ?? null,
+      rental_price_with_operator: row.rental_price_with_operator ?? null,
+      warranty: row.warranty ?? '',
+      estimated_lead_time_days: row.estimated_lead_time_days,
+      status: row.status || 'ACTIVE',
+      dimensions: row.dimensions ?? '',
+      gross_weight: row.gross_weight ?? '',
+    });
+    queueMicrotask(() => {
+      this.syncFormCategorySubcategory();
+      this.evaluateSkuAvailability(this.form.controls.sku.value);
+    });
+  }
+
+  /** `SKU-COPIA`, o `SKU-COPIA-2`, `SKU-COPIA-3`… si ese código ya está usado. */
+  private uniqueCopySku(base: string): string {
+    const root = base.trim() || 'PRODUCTO';
+    const taken = new Set(this.items().map((p) => p.sku.trim().toLowerCase()));
+    const first = `${root}-COPIA`;
+    if (!taken.has(first.toLowerCase())) return first;
+    let n = 2;
+    let candidate = `${root}-COPIA-${n}`;
+    while (taken.has(candidate.toLowerCase())) {
+      n += 1;
+      candidate = `${root}-COPIA-${n}`;
+    }
+    return candidate;
+  }
+
   private coerceFk(v: number | null): number | null {
     if (v == null) return null;
     const n = Number(v);
@@ -711,6 +766,8 @@ export class ProductosPageComponent implements OnInit {
 
   closeModal(): void {
     this.modalOpen.set(false);
+    this.duplicating.set(false);
+    this.duplicateSourceSku.set('');
     this.resetSkuCheck();
   }
 
@@ -753,6 +810,8 @@ export class ProductosPageComponent implements OnInit {
       next: () => {
         this.saving.set(false);
         this.modalOpen.set(false);
+        this.duplicating.set(false);
+        this.duplicateSourceSku.set('');
         this.resetSkuCheck();
         this.reload();
       },

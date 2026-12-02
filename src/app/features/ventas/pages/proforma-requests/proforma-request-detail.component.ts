@@ -657,7 +657,7 @@ export class ProformaRequestDetailComponent {
     this.acting.set(true);
     this.errorMessage.set(null);
     this.offersApi.remove(offer.id).subscribe({
-      next: () => this.afterAction('Cotización del proveedor eliminada.'),
+      next: () => this.afterAction('Cotización del proveedor eliminada. Se envió la notificación por correo.'),
       error: (err) => {
         this.acting.set(false);
         this.errorMessage.set(this.fmt(err));
@@ -841,7 +841,9 @@ export class ProformaRequestDetailComponent {
     request.subscribe({
       next: () =>
         this.afterAction(
-          editingId == null ? 'Cotización del proveedor registrada.' : 'Cotización del proveedor actualizada.',
+          editingId == null
+            ? 'Cotización del proveedor registrada. Se envió la notificación por correo.'
+            : 'Cotización del proveedor actualizada. Se envió la notificación por correo.',
         ),
       error: (err) => {
         this.acting.set(false);
@@ -881,7 +883,9 @@ export class ProformaRequestDetailComponent {
       next: (quotation) => {
         this.acting.set(false);
         this.actionModal.set(null);
-        this.notice.set(`Cotización ${quotation.correlativo} generada para revisión de ventas.`);
+        this.notice.set(
+          `Cotización ${quotation.correlativo} generada para revisión de ventas. Se envió la notificación por correo.`,
+        );
         this.changed.emit();
         this.reload();
       },
@@ -925,6 +929,7 @@ export class ProformaRequestDetailComponent {
         this.comments.update((rows) => [comment, ...rows]);
         this.commentText.set('');
         this.acting.set(false);
+        this.notice.set('Comentario publicado. Se envió la notificación por correo.');
       },
       error: (err) => {
         this.acting.set(false);
@@ -1439,7 +1444,7 @@ export class ProformaRequestDetailComponent {
     this.acting.set(true);
     this.errorMessage.set(null);
     fn().subscribe({
-      next: () => this.afterAction('Acción registrada. Se notificó al responsable.'),
+      next: () => this.afterAction('Acción registrada. Se envió la notificación por correo.'),
       error: (err) => {
         this.acting.set(false);
         this.errorMessage.set(this.fmt(err));
